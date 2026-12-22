@@ -3,7 +3,7 @@ const db = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { requireIdentityVerified } = require('../middleware/verification');
 const { notifyUser, notifyChannel } = require('../lib/realtimeService');
-const { sendNewQuoteEmail, sendQuoteAcceptedEmail } = require('../lib/quoteEmails');
+const { sendNewQuoteEmail, sendQuoteAcceptedEmail, sendJobMarkedDoneEmail } = require('../lib/quoteEmails');
 const { sendPushToUser } = require('../lib/pushService');
 const { detectPII } = require('../lib/piiFilter');
 const { aiCheckMessage } = require('../lib/aiModeration');
@@ -396,9 +396,11 @@ router.patch('/:id/mark-done', authenticate, authorize('provider'), async (req, 
       SELECT q.id, q.provider_id, q.status AS quote_status, q.tender_id,
              t.client_id, t.status AS tender_status,
              st.display_name AS service_name,
-             tx.id AS transaction_id, tx.status AS transaction_status, tx.provider_completed_at
+             tx.id AS transaction_id, tx.status AS transaction_status, tx.provider_completed_at,
+             cl.email AS client_email, cl.first_name AS client_first_name
       FROM public.quotes q
       JOIN public.tenders t ON t.id = q.tender_id
+      JOIN public.users cl ON cl.id = t.client_id
       LEFT JOIN public.service_types st ON st.id = t.service_type_id
       LEFT JOIN public.transactions tx ON tx.quote_id = q.id
       WHERE q.id = $1
@@ -436,6 +438,10 @@ router.patch('/:id/mark-done', authenticate, authorize('provider'), async (req, 
       `, [row.client_id, title, body, JSON.stringify({ tenderId: row.tender_id })]),
       sendPushToUser(row.client_id, {
         title, body, type: 'job_marked_done', url: '/my-tenders', data: { tender_id: row.tender_id },
+      }),
+      sendJobMarkedDoneEmail(row.client_email, {
+        clientName: row.client_first_name || 'there',
+        tenderTitle: serviceName,
       }),
     ]).catch((err) => console.warn('PATCH /api/quotes/:id/mark-done — side-effect error:', err.message));
   } catch (err) {
